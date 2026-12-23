@@ -82,6 +82,9 @@ textarea{width:100%;height:80px;margin:6px 0}
 .srow .when.none{opacity:.7}
 .srow.stack{flex-direction:column;gap:2px}
 .srow .note{font-size:13px;color:var(--mu);white-space:pre-wrap;overflow-wrap:anywhere}
+.ft2{display:flex;justify-content:flex-end;gap:4px;margin-top:6px}
+button.archhd{display:block;width:100%;text-align:left;padding:12px;border:0;border-top:1px solid var(--ln);background:var(--panel);color:var(--mu);font:inherit;font-size:13px;cursor:pointer}
+.plant.arch .name{color:var(--mu)}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
@@ -111,7 +114,7 @@ textarea{width:100%;height:80px;margin:6px 0}
 <script>
 "use strict";
 const KEY="plantTracker_v2",$=s=>document.querySelector(s);
-let plants=[],open=new Set(),tab="all",sortMode=(()=>{try{return localStorage.getItem("ptSort")==="alpha"?"alpha":"due"}catch(e){return"due"}})(),mt;
+let plants=[],open=new Set(),showArch=false,tab="all",sortMode=(()=>{try{return localStorage.getItem("ptSort")==="alpha"?"alpha":"due"}catch(e){return"due"}})(),mt;
 const pad=n=>String(n).padStart(2,"0");
 const iso=d=>d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate());
 const today=()=>iso(new Date());
@@ -122,7 +125,7 @@ const fmt=x=>Math.round(x*10)/10;
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
 const ago=(d,t)=>{const n=diff(d,t);return n===0?"今天":n+"天前"};
 function norm(p){const u=a=>Array.isArray(a)?[...new Set(a.filter(x=>/^\d{4}-\d\d-\d\d$/.test(x)))].sort():[];
- return{id:String(p.id||uid()),name:String(p.name||"未命名").slice(0,40),w:u(p.w||p.dates),f:u(p.f),a:u(p.a),r:u(p.r),n:String(p.n||"").slice(0,500)}}
+ return{id:String(p.id||uid()),name:String(p.name||"未命名").slice(0,40),w:u(p.w||p.dates),f:u(p.f),a:u(p.a),r:u(p.r),n:String(p.n||"").slice(0,500),z:!!p.z}}
 try{const s=JSON.parse(localStorage.getItem(KEY)||"[]");if(Array.isArray(s))plants=s.map(norm)}catch(e){}
 function note(t){$("#msg").textContent=t;clearTimeout(mt);mt=setTimeout(()=>{$("#msg").textContent=""},4500)}
 function save(){try{localStorage.setItem(KEY,JSON.stringify(plants));localStorage.setItem("ptDirty","1")}catch(e){note("无法保存到本机，请及时导出备份")}dirty=true;ver++;clearTimeout(pt);pt=setTimeout(sync,800);clearTimeout(wt);wt=setTimeout(loadWeather,1500)}
@@ -143,7 +146,17 @@ function addRec(id,k,d){if(!d||d>today()){note("请选择今天或更早的日�
 function delRec(id,k,d){const p=find(id);p[k]=p[k].filter(x=>x!==d);commit(id)}
 function sub(s){if(!s.last)return"还没有浇水记录";if(s.base==null)return"上次 "+md(s.last)+"，间隔数据不足";
  return"通常 "+fmt(s.base)+" 天 · 预计 "+md(s.due)+(s.isDue?"（已到）":"")}
-function renderPlant(p){
+function renderArch(p){const op=open.has(p.id),box=el("div","plant arch"+(op?" open":""));box.dataset.id=p.id;
+ const row=el("div","row"),head=el("button","head");head.type="button";head.setAttribute("aria-expanded",op);
+ const nm=el("span","nm");nm.append(el("span","name",p.name+(p.n?" 📝":"")),el("span","sub","已归档"+(p.w.length?" · 上次浇水 "+p.w[p.w.length-1]:"")));
+ head.append(nm,el("span","chev"));head.addEventListener("click",()=>{op?open.delete(p.id):open.add(p.id);refresh(p.id)});
+ row.append(head);box.append(row);if(op)box.append(detailArch(p));return box}
+function detailArch(p){const d=el("div","detail");
+ [["w","浇水"],["f","施肥"],["a","补酸"],["r","换盆"]].forEach(([k,l])=>{const a=p[k];d.append(el("p","facts",l+"："+(a.length?"共 "+a.length+" 次，上次 "+a[a.length-1]:"无记录")))});
+ if(p.n)d.append(el("p","facts","备注："+p.n));
+ const f=el("div","ft2");f.append(btn("恢复",()=>{p.z=false;save();renderAll()},"sec"),
+  confirmBtn("删除植物",()=>{plants=plants.filter(x=>x.id!==p.id);open.delete(p.id);save();renderAll()},"link danger"));d.append(f);return d}
+function renderPlant(p){if(p.z)return renderArch(p);
  const s=stats(p),t=today(),isOpen=open.has(p.id),done=p.w.includes(t);
  const box=el("div","plant"+(isOpen?" open":"")+(s.isDue?" due":""));box.dataset.id=p.id;
  const row=el("div","row"),head=el("button","head");head.type="button";head.setAttribute("aria-expanded",isOpen);
@@ -185,36 +198,44 @@ function detail(p,s,t){
  const nt=el("textarea");nt.value=p.n;nt.maxLength=500;nt.setAttribute("aria-label","备注");nt.dataset.k=p.id+":n";nt.dataset.dv=p.n;
  d.append(nt,btn("保存备注",()=>{p.n=nt.value.trim();commit(p.id)},"sec"));
  const ft=el("div","ft"),ni=el("input");ni.type="text";ni.value=p.name;ni.maxLength=40;ni.setAttribute("aria-label","植物名称");ni.dataset.k=p.id+":name";ni.dataset.dv=p.name;
- ft.append(ni,btn("改名",()=>{const v=ni.value.trim();if(!v)return;p.name=v;commit(p.id)},"sec"),
+ ft.append(ni,btn("改名",()=>{const v=ni.value.trim();if(!v)return;p.name=v;commit(p.id)},"sec"));
+ const f2=el("div","ft2");f2.append(confirmBtn("归档",()=>{p.z=true;open.delete(p.id);save();renderAll()},"link"),
   confirmBtn("删除植物",()=>{plants=plants.filter(x=>x.id!==p.id);open.delete(p.id);save();renderAll()},"link danger"));
- d.append(ft);return d}
+ d.append(ft,f2);return d}
 function key(p){return stats(p).due||"9999-99-99"}
-function summary(){const n=plants.filter(p=>stats(p).isDue).length;
- $("#sum").textContent=tab==="n"?plants.filter(p=>p.n).length+" 盆有备注":tab==="w"?"共 "+plants.length+" 盆 · 按通常浇水间隔由短到长":tab!=="all"?"共 "+plants.length+" 盆 · 按上次时间由远到近":"共 "+plants.length+" 盆 · 已到预计时间："+n+" 盆";
+function summary(){const act=plants.filter(p=>!p.z),n=act.filter(p=>stats(p).isDue).length;
+ $("#sum").textContent=tab==="n"?act.filter(p=>p.n).length+" 盆有备注":tab==="w"?"共 "+act.length+" 盆 · 按通常浇水间隔由短到长":tab!=="all"?"共 "+act.length+" 盆 · 按上次时间由远到近":"共 "+act.length+" 盆 · 已到预计时间："+n+" 盆";
  $("#sortBtn").textContent=sortMode==="due"?"排序：最该浇水":"排序：字母顺序"}
+const COL=new Intl.Collator("zh-Hans-CN-u-co-pinyin"),BL="阿八嚓哒妸发旮哈讥咔垃妈拏噢妑七呥扨它穵夕丫帀",BK="ABCDEFGHJKLMNOPQRSTWXYZ";
+function ini(n){const c=(n.trim()[0]||"");if(/[a-z]/i.test(c))return c.toUpperCase();
+ if(/[\u4e00-\u9fff]/.test(c)){let k="~";for(let i=0;i<BL.length;i++){if(COL.compare(BL[i],c)<=0)k=BK[i];else break}return k}return c||"~"}
+const nameCmp=(a,b)=>{const x=ini(a),y=ini(b);return x<y?-1:x>y?1:COL.compare(a,b)};
 const TABS=[["all","🌿","全部"],["w","💧","浇水"],["f","🧪","施肥"],["a","🍋","补酸"],["r","🪴","换盆"],["n","📝","备注"]];
 function drawTabs(){const nv=$("#tabs");nv.replaceChildren();TABS.forEach(([k,ic,lb])=>{const b=el("button","tab"+(tab===k?" on":""));b.type="button";
  b.setAttribute("role","tab");b.setAttribute("aria-selected",tab===k);b.append(el("span","ti",ic),el("span","tl",lb));
  b.addEventListener("click",()=>{tab=k;renderAll()});nv.append(b)})}
-function renderTab(l){if(!plants.length){l.append(el("div","empty","还没有植物。"));return}
- if(tab==="n"){const a=plants.filter(p=>p.n).sort((x,y)=>x.name.localeCompare(y.name,"zh"));
+function renderTab(l){const act=plants.filter(p=>!p.z);if(!act.length){l.append(el("div","empty","还没有植物。"));return}
+ if(tab==="n"){const a=act.filter(p=>p.n).sort((x,y)=>nameCmp(x.name,y.name));
   if(!a.length){l.append(el("div","empty","还没有备注。展开某盆花，在最下方写备注。"));return}
   a.forEach(p=>{const r=el("div","srow stack");r.append(el("span","name",p.name),el("span","note",p.n));l.append(r)});return}
 
- if(tab==="w"){const a=plants.map(p=>{const s=stats(p);return{p,b:s.base,v:s.iv.slice(-5),n:s.iv.length}});
-  a.sort((x,y)=>(x.b==null)-(y.b==null)||(x.b||0)-(y.b||0)||x.p.name.localeCompare(y.p.name,"zh"));
+ if(tab==="w"){const a=act.map(p=>{const s=stats(p);return{p,b:s.base,v:s.iv.slice(-5),n:s.iv.length}});
+  a.sort((x,y)=>(x.b==null)-(y.b==null)||(x.b||0)-(y.b||0)||nameCmp(x.p.name,y.p.name));
   a.forEach(({p,b,v,n})=>{const r=el("div","srow");r.append(el("span","name",p.name),
    el("span","when"+(b==null?" none":""),b==null?(p.w.length?"数据不足":"未记录"):fmt(b)+" 天"+(n<3?"（仅 "+n+" 次）":"（"+Math.min(...v)+"–"+Math.max(...v)+"）")));l.append(r)});return}
- const t=today(),a=plants.map(p=>({p,d:p[tab][p[tab].length-1]||null}));
- a.sort((x,y)=>(x.d||"").localeCompare(y.d||"")||x.p.name.localeCompare(y.p.name,"zh"));
+ const t=today(),a=act.map(p=>({p,d:p[tab][p[tab].length-1]||null}));
+ a.sort((x,y)=>(x.d||"").localeCompare(y.d||"")||nameCmp(x.p.name,y.p.name));
  a.forEach(({p,d})=>{const r=el("div","srow");r.append(el("span","name",p.name),
   el("span","when"+(d?"":" none"),d?(d.slice(0,4)!==t.slice(0,4)?d:md(d))+"（"+ago(d,t)+"）":"未记录"));l.append(r)})}
 function renderAll(){const l=$("#list");l.replaceChildren();drawTabs();$("#sortBtn").style.display=tab==="all"?"":"none";document.querySelector(".add").style.display=tab==="all"?"":"none";
  if(tab!=="all")renderTab(l);
  else if(!plants.length){const e=el("div","empty","还没有植物。在下方输入名称添加第一盆。");
   l.append(e)}
- else{const a=[...plants];if(sortMode==="due")a.sort((x,y)=>key(x).localeCompare(key(y)));else a.sort((x,y)=>x.name.localeCompare(y.name,"zh"));
-  a.forEach(p=>l.append(renderPlant(p)));l.querySelectorAll(".bars").forEach(b=>b.scrollLeft=b.scrollWidth)}
+ else{const act=plants.filter(p=>!p.z),arc=plants.filter(p=>p.z),a=[...act];if(sortMode==="due")a.sort((x,y)=>key(x).localeCompare(key(y)));else a.sort((x,y)=>nameCmp(x.name,y.name));
+  a.forEach(p=>l.append(renderPlant(p)));
+  if(arc.length){const h=btn((showArch?"▾ ":"▸ ")+"已归档（"+arc.length+"）",()=>{showArch=!showArch;renderAll()},"archhd");h.setAttribute("aria-expanded",showArch);l.append(h);
+   if(showArch)arc.sort((x,y)=>nameCmp(x.name,y.name)).forEach(p=>l.append(renderPlant(p)))}
+  l.querySelectorAll(".bars").forEach(b=>b.scrollLeft=b.scrollWidth)}
  summary()}
 function addPlant(){const i=$("#newName"),v=i.value.trim();if(!v){note("请先输入植物名称");return}
  plants.push(norm({id:uid(),name:v}));i.value="";save();renderAll()}
@@ -265,7 +286,7 @@ function merge(a,b){const m=new Map();[...a,...b].forEach(p=>{const q=m.get(p.id
 function merge3(bs,loc,rem){const B=new Map(JSON.parse(bs).map(p=>[p.id,norm(p)])),L=new Map(loc.map(p=>[p.id,p])),R=new Map(rem.map(p=>[p.id,p])),out=[];
  new Set([...L.keys(),...R.keys()]).forEach(id=>{const b=B.get(id),l=L.get(id),r=R.get(id);
   if(b&&(!l||!r))return;if(!l||!r){out.push(l||r);return}
-  const o={id,name:b?(l.name!==b.name?l.name:r.name):l.name,n:b?(l.n!==b.n?l.n:r.n):(l.n||r.n)};
+  const o={id,name:b?(l.name!==b.name?l.name:r.name):l.name,n:b?(l.n!==b.n?l.n:r.n):(l.n||r.n),z:b?(l.z!==b.z?l.z:r.z):(l.z||r.z)};
   ["w","f","a","r"].forEach(k=>{const bk=new Set(b?b[k]:[]),lk=new Set(l[k]),rk=new Set(r[k]);
    o[k]=[...new Set([...l[k],...r[k]])].filter(x=>!bk.has(x)||(lk.has(x)&&rk.has(x))).sort()});out.push(norm(o))});return out}
 function keepForm(fn){const m={};document.querySelectorAll("#list [data-k]").forEach(i=>{if(i.value!==i.dataset.dv)m[i.dataset.k]=i.value});fn();
@@ -288,7 +309,7 @@ async function sync(){if(!ready()){setSyn("未设置同步（点此打开设置�
  finally{syncing=false}
  if(dirty&&!err){clearTimeout(pt);pt=setTimeout(sync,800)}}
 async function loadWeather(){if(cfg.lat==null)return;const loc=cfg.lat+","+cfg.lon;if(WX.loc!==loc)WX={loc,v:2,d:{}};
- const ds=plants.flatMap(p=>p.w);if(!ds.length)return;const t=today(),from=ds.reduce((a,b)=>a<b?a:b);
+ const ds=plants.filter(p=>!p.z).flatMap(p=>p.w);if(!ds.length)return;const t=today(),from=ds.reduce((a,b)=>a<b?a:b);
  const stale=!WX.t||Date.now()-WX.t>18e5,need=[];for(let d=from;d<=t;d=addDays(d,1))if(WX.d[d]==null||(stale&&d>=addDays(t,-3)))need.push(d);
  if(!need.length)return;let chg=false;
  try{const q="&latitude="+cfg.lat+"&longitude="+cfg.lon+"&daily=temperature_2m_mean,temperature_2m_max,temperature_2m_min&timezone=auto",e8=addDays(t,-8);
